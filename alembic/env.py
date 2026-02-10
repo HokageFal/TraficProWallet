@@ -6,8 +6,7 @@ from alembic import context
 import asyncio
 
 from app.core.config import settings
-from app.db.base import Base
-from app.db.models import User, Order
+from app.db.models import Base, Wallet, Transaction
 
 config = context.config
 

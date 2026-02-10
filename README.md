@@ -1,52 +1,34 @@
-# Orders Management API
+# Wallet API
 
-FastAPI сервис для управления заказами с асинхронной обработкой событий и кешированием.
+Высоконагруженный REST API для управления кошельками с поддержкой конкурентных операций.
 
-## Архитектура
+## Ключевые особенности
 
-Проект использует микросервисную архитектуру:
+- **Pessimistic Locking** - использование `SELECT ... FOR UPDATE` для предотвращения Race Condition
+- **Атомарные транзакции** - все операции выполняются в рамках БД транзакций
+- **Аудит операций** - полная история всех транзакций
+- **Валидация данных** - Pydantic схемы с проверкой типов и значений
 
-- **API Service** - FastAPI сервер с JWT аутентификацией
-- **PostgreSQL** - основная база данных
-- **Redis** - кеширование и брокер для Celery
-- **RabbitMQ** - очередь сообщений для событий
-- **Consumer** - слушатель событий из RabbitMQ
-- **Celery Worker** - обработчик фоновых задач
+## Технологический стек
 
-### Поток данных
-
-1. API создает заказ в PostgreSQL
-2. Заказ кешируется в Redis (TTL 5 минут)
-3. Событие отправляется в RabbitMQ
-4. Consumer получает событие и запускает Celery задачу
-5. Worker обрабатывает заказ асинхронно
+- **FastAPI** - асинхронный веб-фреймворк
+- **SQLAlchemy 2.0** - ORM с поддержкой async/await
+- **PostgreSQL** - реляционная БД
+- **Alembic** - миграции схемы БД
+- **Pydantic** - валидация данных
+- **Docker** - контейнеризация
 
 ## Установка и запуск
-
-### Требования
-
-- Docker
-- Docker Compose
-
-### Запуск
 
 ```bash
 docker-compose up --build
 ```
 
-Сервисы будут доступны на портах:
-- API: http://localhost:8000
-- PostgreSQL: 5432
-- Redis: 6379
-- RabbitMQ: 5672 (AMQP), 15672 (Management UI)
+API доступен на http://localhost:8000
 
-### Миграции
+### Применение миграций
 
-Миграции применяются автоматически при старте API.
-
-Создать новую миграцию:
 ```bash
-docker-compose exec api alembic revision --autogenerate -m "описание"
 docker-compose exec api alembic upgrade head
 ```
 
@@ -54,68 +36,61 @@ docker-compose exec api alembic upgrade head
 
 Swagger UI: http://localhost:8000/docs
 
-### Основные эндпоинты
+### Эндпоинты
 
-**Аутентификация:**
-- `POST /register/` - регистрация
-- `POST /token/` - получение JWT токена (OAuth2)
-- `POST /login/` - получение токена (JSON)
+**POST** `/api/v1/wallets` - создать кошелек
 
-**Заказы (требуется токен):**
-- `POST /orders/` - создать заказ
-- `GET /orders/` - список заказов пользователя
-- `GET /orders/{order_id}/` - получить заказ
-- `PATCH /orders/{order_id}/` - обновить статус
+**GET** `/api/v1/wallets/{wallet_uuid}` - получить баланс
 
-### Примеры
+**POST** `/api/v1/wallets/{wallet_uuid}/operation` - выполнить операцию
 
-Регистрация:
-```bash
-curl -X POST http://localhost:8000/register/ \
-  -H "Content-Type: application/json" \
-  -d '{"email": "user@test.com", "password": "password123"}'
+```json
+{
+  "operationType": "DEPOSIT",
+  "amount": "100.50"
+}
 ```
 
-Логин:
+## Тестирование
+
+Проект включает 20 интеграционных тестов с использованием pytest.
+
+### Запуск тестов
+
 ```bash
-curl -X POST http://localhost:8000/login/ \
-  -H "Content-Type: application/json" \
-  -d '{"email": "user@test.com", "password": "password123"}'
+docker-compose exec api pytest tests/ -v
 ```
 
-Создание заказа:
+### Подготовка тестовой БД
+
 ```bash
-curl -X POST http://localhost:8000/orders/ \
-  -H "Authorization: Bearer YOUR_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "items": [{"product_id": 1, "name": "Laptop", "quantity": 1, "price": 1200}],
-    "total_price": 1200
-  }'
+docker-compose exec -e DATABASE_URL="postgresql://postgres:postgres@postgres:5432/test_db" api alembic upgrade head
 ```
 
-## Rate Limiting
+### Покрытие тестами
 
-- Регистрация: 5 запросов/минуту
-- Логин: 10 запросов/минуту
-- Создание заказа: 20 запросов/минуту
-- Получение заказов: 30 запросов/минуту
+- Создание кошельков
+- Получение баланса (включая 404)
+- Пополнение (DEPOSIT)
+- Снятие (WITHDRAW) с проверкой недостаточных средств
+- Валидация входных данных
+- **Конкурентность** - критический тест с 10 одновременными операциями
+- История транзакций
 
-## Мониторинг
+### Пример вывода
 
-Логи:
-```bash
-docker-compose logs -f api
-docker-compose logs -f worker
-docker-compose logs -f consumer
+```
+============================== 20 passed in 6.41s ==============================
 ```
 
-RabbitMQ Management: http://localhost:15672 (guest/guest)
+## Обработка конкурентных запросов
 
-Проверка здоровья:
-```bash
-curl http://localhost:8000/health
-```
+API использует **pessimistic locking** для предотвращения Race Condition:
+
+1. При операции с кошельком выполняется `SELECT ... FOR UPDATE`
+2. Строка кошелька блокируется до завершения транзакции
+3. Конкурентные запросы ожидают освобождения блокировки
+4. Гарантируется консистентность данных
 
 ## Остановка
 

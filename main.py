@@ -1,40 +1,30 @@
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
+from fastapi import FastAPI
 from app.core.config import settings
-from app.api.endpoints import orders, auth
-
-limiter = Limiter(key_func=get_remote_address, storage_uri=settings.REDIS_URL)
+from app.core.exceptions import InsufficientFundsError, WalletNotFoundError
+from app.core.exception_handlers import (
+    wallet_not_found_handler,
+    insufficient_funds_handler
+)
+from app.api.endpoints import wallets
 
 app = FastAPI(
-    title="Orders Management API",
-    version="1.0.0",
-    description="FastAPI service for managing orders"
+    title=settings.APP_TITLE,
+    version=settings.APP_VERSION
 )
 
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-app.add_middleware(SlowAPIMiddleware)
+# Регистрация глобальных обработчиков исключений
+app.add_exception_handler(WalletNotFoundError, wallet_not_found_handler)
+app.add_exception_handler(InsufficientFundsError, insufficient_funds_handler)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Подключение роутеров
+app.include_router(wallets.router)
 
-app.include_router(auth.router, tags=["auth"])
-app.include_router(orders.router, tags=["orders"])
 
 @app.get("/")
-@limiter.limit("10/minute")
-async def root(request: Request):
-    return {"message": "Orders Management API", "version": "1.0.0"}
+async def root():
+    return {"message": "Wallet API"}
+
 
 @app.get("/health")
-async def health_check():
-    return {"status": "healthy"}
+async def health():
+    return {"status": "ok"}
